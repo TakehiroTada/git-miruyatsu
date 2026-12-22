@@ -5,8 +5,12 @@
 //! it does in a terminal. Output is requested in machine-readable formats
 //! (`-z`, porcelain) and parsed here; the UI never parses Git output itself.
 
+mod log;
+mod refs;
 mod repo;
 
+pub use log::{Commit, History, Oid};
+pub use refs::{Head, RefInfo, RefKind, Refs, StashInfo};
 pub use repo::{Repository, git_executable, git_version};
 
 use std::path::PathBuf;
