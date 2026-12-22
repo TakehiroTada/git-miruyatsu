@@ -39,9 +39,10 @@ impl RepoView {
         }
 
         let graph_width = graph::graph_width(snapshot.max_lanes);
-        let selected = self.selected;
+        let selected = self.selected.filter(|_| !self.wip_selected);
         let hits = self.search_hits.as_ref().map(|hits| hits.matches.clone());
         let toolbar = self.render_search_bar(cx);
+        let wip = self.render_wip_row(&snapshot, graph_width, window, cx);
         let view = cx.entity().downgrade();
         let focused = self.graph_focus.is_focused(window);
         let header = h_flex()
@@ -181,6 +182,7 @@ impl RepoView {
             .size_full()
             .child(toolbar)
             .child(header)
+            .children(wip)
             .child(
                 div()
                     .id("graph")
@@ -320,5 +322,73 @@ impl RepoView {
                     .on_click(cx.listener(|this, _, _, cx| this.reload(cx))),
             )
             .into_any_element()
+    }
+}
+
+impl RepoView {
+    /// The "work in progress" row above the history, when the working tree
+    /// has changes.
+    fn render_wip_row(
+        &self,
+        snapshot: &Snapshot,
+        graph_width: gpui_kit::Pixels,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let status = self.status(cx).filter(|status| !status.is_clean())?;
+        let theme = cx.theme().clone();
+        let lane = snapshot
+            .head_row
+            .map(|row| snapshot.rows[row as usize].lane)
+            .unwrap_or(0);
+        let color = snapshot
+            .head_row
+            .map(|row| lane_color(snapshot.rows[row as usize].color))
+            .unwrap_or(theme.muted_foreground);
+        let selected = self.wip_selected;
+        let focused = self.graph_focus.is_focused(window);
+        let summary = format!(
+            "// WIP  未ステージ {}・ステージ済み {}",
+            status.unstaged.len() + status.conflicted.len(),
+            status.staged.len()
+        );
+        Some(
+            h_flex()
+                .id("wip-row")
+                .h(px(ROW_HEIGHT))
+                .flex_none()
+                .w_full()
+                .px_2()
+                .gap_2()
+                .text_sm()
+                .border_l_2()
+                .border_color(if selected && focused {
+                    theme.primary
+                } else {
+                    gpui_kit::transparent_black()
+                })
+                .bg(if selected {
+                    theme.list_active
+                } else {
+                    theme.background
+                })
+                .hover(|this| this.bg(theme.list_hover))
+                .child(div().w(px(REFS_COLUMN)).flex_none())
+                .child(graph::wip_cell(lane, color, graph_width))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .italic()
+                        .text_color(theme.muted_foreground)
+                        .child(summary),
+                )
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.graph_focus.focus(window, cx);
+                    this.select_wip(cx);
+                }))
+                .into_any_element(),
+        )
     }
 }

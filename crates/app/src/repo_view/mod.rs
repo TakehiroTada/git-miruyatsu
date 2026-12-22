@@ -4,8 +4,15 @@ mod details;
 mod diff_pane;
 mod graph_table;
 mod sidebar;
+mod wip_panel;
+mod worktree;
 
-use std::{collections::HashSet, sync::Arc};
+use worktree::LineAction;
+
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 
 use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Hsla,
@@ -15,9 +22,11 @@ use gpui_kit::{
     component::{
         ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
-        diff::{Diff, DiffFile, DiffFileStatus, DiffMode, DiffState},
+        checkbox::Checkbox,
+        diff::{Diff, DiffFile, DiffFileStatus, DiffMode, DiffSide, DiffState},
         h_flex,
-        input::{Input, InputEvent, InputState},
+        input::{Input, InputEvent, InputState, Textarea, TextareaState},
+        notification::Notification,
         resizable::{h_resizable, resizable_panel},
         scroll::Scrollbar,
         spinner::Spinner,
@@ -27,7 +36,10 @@ use gpui_kit::{
     prelude::FluentBuilder as _,
     px, uniform_list,
 };
-use miru_git::{CommitDetail, Oid, RefInfo, RefKind, Repository};
+use miru_git::{
+    ApplyDirection, ChangeKind, CommitDetail, FilePatch, FileStatus, Oid, RefInfo, RefKind,
+    Repository, Side, WorkingTreeStatus,
+};
 
 use crate::{
     actions::*,
@@ -104,8 +116,30 @@ fn commit_matches(commit: &miru_git::Commit, query: &str) -> bool {
         || commit.author_email.to_lowercase().contains(query)
 }
 
+/// Where the open diff comes from.
+#[derive(Clone)]
+enum DiffSource {
+    /// A file of the selected commit.
+    Commit,
+    /// A working-tree file: its unstaged or staged changes.
+    Worktree {
+        staged: bool,
+        untracked: bool,
+        /// The same patch, parsed for building partial patches. `None` for
+        /// binary files and pure mode changes.
+        patch: Option<Arc<FilePatch>>,
+    },
+}
+
 pub struct RepoView {
     state: Entity<RepoState>,
+    /// The "work in progress" row is selected instead of a commit.
+    wip_selected: bool,
+    diff_source: DiffSource,
+    _worktree_diff_task: Task<()>,
+    summary: Entity<InputState>,
+    description: Entity<TextareaState>,
+    amend: bool,
     detail: Detail,
     detail_generation: usize,
     _detail_task: Task<()>,
@@ -134,13 +168,39 @@ impl RepoView {
             InputState::new(window, cx).placeholder("コミットを検索（メッセージ・作成者・SHA）")
         });
         let diff = cx.new(|cx| DiffState::new([], cx).with_mode(DiffMode::Unified));
+        let summary =
+            cx.new(|cx| InputState::new(window, cx).placeholder("コミットの概要（必須）"));
+        let description =
+            cx.new(|cx| TextareaState::new(window, cx).placeholder("詳細な説明（任意）"));
         let graph_focus = cx.focus_handle().tab_stop(true);
         graph_focus.focus(window, cx);
         let subscriptions = vec![
             cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.subscribe(&state, |this, _, event: &RepoEvent, cx| match event {
-                RepoEvent::Reloaded => this.on_reloaded(cx),
-            }),
+            cx.subscribe_in(
+                &state,
+                window,
+                |this, _, event: &RepoEvent, window, cx| match event {
+                    RepoEvent::Reloaded => this.on_reloaded(cx),
+                    RepoEvent::StatusChanged => this.on_status_changed(cx),
+                    RepoEvent::OperationFailed { title, message } => {
+                        window.push_notification(
+                            Notification::error(message.clone()).title(title.clone()),
+                            cx,
+                        );
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &summary,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    } => this.commit(window, cx),
+                    InputEvent::Change => cx.notify(),
+                    _ => {}
+                },
+            ),
             cx.subscribe(&sidebar_filter, |_, _, event: &InputEvent, cx| {
                 if let InputEvent::Change = event {
                     cx.notify();
@@ -157,6 +217,12 @@ impl RepoView {
         ];
         Self {
             state,
+            wip_selected: false,
+            diff_source: DiffSource::Commit,
+            _worktree_diff_task: Task::ready(()),
+            summary,
+            description,
+            amend: false,
             detail: Detail::None,
             detail_generation: 0,
             _detail_task: Task::ready(()),
@@ -216,6 +282,10 @@ impl RepoView {
         if ix >= snapshot.history.commits.len() {
             return;
         }
+        if self.wip_selected {
+            self.wip_selected = false;
+            self.close_diff(cx);
+        }
         if self.selected != Some(ix) {
             log::debug!("select row {ix}");
             self.selected = Some(ix);
@@ -242,7 +312,17 @@ impl RepoView {
             return;
         };
         let len = snapshot.history.commits.len();
+        if self.wip_selected {
+            if delta > 0 && len > 0 {
+                self.select(0, cx);
+            }
+            return;
+        }
         if len == 0 {
+            return;
+        }
+        if delta < 0 && self.selected == Some(0) && self.has_wip(cx) {
+            self.select_wip(cx);
             return;
         }
         let ix = self
@@ -314,7 +394,11 @@ impl RepoView {
                         };
                         // Keep the open diff on the same path if this commit
                         // touches it too; otherwise go back to the graph.
-                        match this.diff_path.clone() {
+                        let diff_path = match this.diff_source {
+                            DiffSource::Commit => this.diff_path.clone(),
+                            DiffSource::Worktree { .. } => None,
+                        };
+                        match diff_path {
                             Some(path) if files.iter().any(|f| *f.path() == path) => {
                                 this.open_file(path, cx)
                             }
@@ -349,6 +433,7 @@ impl RepoView {
         let file = files[ix].clone();
         self.diff
             .update(cx, |state, cx| state.set_files([file], cx));
+        self.diff_source = DiffSource::Commit;
         self.diff_path = Some(path);
         self.files_scroll
             .scroll_to_item(ix, ScrollStrategy::Nearest);
@@ -363,6 +448,25 @@ impl RepoView {
     }
 
     fn move_file(&mut self, delta: isize, cx: &mut Context<Self>) {
+        if self.wip_selected {
+            let entries = self.wip_entries(cx);
+            if entries.is_empty() {
+                return;
+            }
+            let current = match (&self.diff_source, &self.diff_path) {
+                (DiffSource::Worktree { staged, .. }, Some(path)) => entries
+                    .iter()
+                    .position(|(file, s)| s == staged && file.path == path.as_str()),
+                _ => None,
+            };
+            let ix = match current {
+                Some(ix) => ix.saturating_add_signed(delta).min(entries.len() - 1),
+                None => 0,
+            };
+            let (file, staged) = entries[ix].clone();
+            self.open_worktree_file(file.path, staged, cx);
+            return;
+        }
         let Some(files) = self.detail_files() else {
             return;
         };
@@ -469,7 +573,11 @@ impl Render for RepoView {
         } else {
             self.render_graph(snapshot.clone(), window, cx)
         };
-        let details = self.render_details(snapshot.clone(), cx);
+        let details = if self.wip_selected {
+            self.render_wip_panel(window, cx)
+        } else {
+            self.render_details(snapshot.clone(), cx)
+        };
         let status = self.render_status_bar(snapshot.as_ref(), cx);
         v_flex()
             .size_full()
@@ -504,6 +612,16 @@ impl Render for RepoView {
             )
             .on_action(cx.listener(|this, _: &NextMatch, _, cx| this.step_search(1, cx)))
             .on_action(cx.listener(|this, _: &PreviousMatch, _, cx| this.step_search(-1, cx)))
+            .on_action(cx.listener(|this, _: &CommitChanges, window, cx| this.commit(window, cx)))
+            .on_action(cx.listener(|this, _: &StageAll, _, cx| this.stage_all(cx)))
+            .on_action(cx.listener(|this, _: &UnstageAll, _, cx| this.unstage_all(cx)))
+            .on_action(cx.listener(|this, _: &ShowWip, _, cx| this.select_wip(cx)))
+            .on_action(cx.listener(|this, _: &StageSelection, window, cx| {
+                this.apply_selection(LineAction::Stage, false, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &UnstageSelection, window, cx| {
+                this.apply_selection(LineAction::Unstage, false, window, cx)
+            }))
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("repo-panes")

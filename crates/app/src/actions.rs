@@ -25,6 +25,12 @@ gpui_kit::actions!(
         FocusSearch,
         NextMatch,
         PreviousMatch,
+        CommitChanges,
+        StageAll,
+        UnstageAll,
+        ShowWip,
+        StageSelection,
+        UnstageSelection,
     ]
 );
 
@@ -78,6 +84,12 @@ pub fn init(cx: &mut App) {
             PreviousMatch,
             Some(REPO_CONTEXT),
         ),
+        KeyBinding::new(secondary!(mac, "enter"), CommitChanges, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-s"), StageAll, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-u"), UnstageAll, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-w"), ShowWip, Some(REPO_CONTEXT)),
+        KeyBinding::new("s", StageSelection, Some("DiffPane")),
+        KeyBinding::new("u", UnstageSelection, Some("DiffPane")),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
@@ -96,6 +108,15 @@ pub fn init(cx: &mut App) {
             MenuItem::action("コミットを検索", FocusSearch),
             MenuItem::action("次の検索結果", NextMatch),
             MenuItem::action("前の検索結果", PreviousMatch),
+        ]),
+        Menu::new("変更").items([
+            MenuItem::action("作業中の変更を表示", ShowWip),
+            MenuItem::action("すべてステージ", StageAll),
+            MenuItem::action("すべてステージ解除", UnstageAll),
+            MenuItem::action("選択行をステージ", StageSelection),
+            MenuItem::action("選択行をステージ解除", UnstageSelection),
+            MenuItem::separator(),
+            MenuItem::action("コミット", CommitChanges),
         ]),
         Menu::new("差分").items([
             MenuItem::action("次のファイル", NextFile),
