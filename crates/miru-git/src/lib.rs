@@ -8,10 +8,12 @@
 mod log;
 mod refs;
 mod repo;
+mod show;
 
 pub use log::{Commit, History, Oid};
 pub use refs::{Head, RefInfo, RefKind, Refs, StashInfo};
 pub use repo::{Repository, git_executable, git_version};
+pub use show::CommitDetail;
 
 use std::path::PathBuf;
 

@@ -18,6 +18,13 @@ gpui_kit::actions!(
         SelectLast,
         JumpToHead,
         CopySha,
+        CloseDiff,
+        NextFile,
+        PreviousFile,
+        ToggleDiffMode,
+        FocusSearch,
+        NextMatch,
+        PreviousMatch,
     ]
 );
 
@@ -57,6 +64,20 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("home", SelectFirst, Some(GRAPH_CONTEXT)),
         KeyBinding::new("end", SelectLast, Some(GRAPH_CONTEXT)),
         KeyBinding::new(secondary!(mac, "c"), CopySha, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("escape", CloseDiff, Some(REPO_CONTEXT)),
+        KeyBinding::new("]", NextFile, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("[", PreviousFile, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("enter", NextFile, Some(GRAPH_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "]"), NextFile, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "["), PreviousFile, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "d"), ToggleDiffMode, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "f"), FocusSearch, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "g"), NextMatch, Some(REPO_CONTEXT)),
+        KeyBinding::new(
+            secondary!(mac, "shift-g"),
+            PreviousMatch,
+            Some(REPO_CONTEXT),
+        ),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
@@ -71,6 +92,16 @@ pub fn init(cx: &mut App) {
             MenuItem::action("再読み込み", Refresh),
             MenuItem::action("HEAD へ移動", JumpToHead),
             MenuItem::action("コミット SHA をコピー", CopySha),
+            MenuItem::separator(),
+            MenuItem::action("コミットを検索", FocusSearch),
+            MenuItem::action("次の検索結果", NextMatch),
+            MenuItem::action("前の検索結果", PreviousMatch),
+        ]),
+        Menu::new("差分").items([
+            MenuItem::action("次のファイル", NextFile),
+            MenuItem::action("前のファイル", PreviousFile),
+            MenuItem::action("Unified / Split 切替", ToggleDiffMode),
+            MenuItem::action("グラフに戻る", CloseDiff),
         ]),
         Menu::new("表示").items([
             MenuItem::action("ライト / ダーク切替", ToggleAppearance),
