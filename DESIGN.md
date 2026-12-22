@@ -356,3 +356,6 @@ GPUI の `actions!` で定義し、OS 別にキーマップを読み込む（`se
 - **作業ツリーの監視**は notify でワークツリーと `.git` を再帰監視し、400 ms ごとにイベントをまとめて処理する。`.git/refs`・`HEAD`・`packed-refs` の変化は履歴の再読み込み、`index` やワークツリーの変化は `git status` の再取得のみ行う。自分自身の git 操作中（`busy`）は監視結果を無視し、操作の完了時に明示的に再取得する。
 - **書き込み操作**（stage / unstage / discard / 部分適用 / commit）は `RepoState::run_operation` でリポジトリごとに直列化し、失敗時は通知を表示する。部分パッチは `git apply --recount --cached [-R]` で適用するため、hunk ヘッダの行数ずれは git 側で補正される。
 - **WIP 行**: 作業ツリーに変更があるとき、グラフ最上段に HEAD のレーンから伸びる破線ノードとして表示する。選択すると右ペインがステージング／コミットパネルに切り替わる。
+- **リモート操作**（fetch / pull / push）は `--progress` を付けて実行し、stderr の `\r` 区切りの進捗行をパースしてツールバーに表示する。キャンセルは子プロセスを kill する。失敗時は進捗行を除き、`error:` / `fatal:` / `hint:` / `[rejected]` の行だけを通知に表示する。プルは既定で `--ff-only`、ドロップダウンでマージ / リベースを選べる。強制プッシュは `--force-with-lease` のみ。
+- **認証**: `GIT_TERMINAL_PROMPT=0` のため対話的なパスワード入力はできず、credential helper / ssh-agent に依存する（askpass 対応は今後の課題）。
+- **軽量タグ**はユーザー設定の `tag.gpgSign` に関わらず `-c tag.gpgSign=false` で作成する（署名付きの注釈タグへの暗黙の変換を避けるため）。

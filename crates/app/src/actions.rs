@@ -31,6 +31,12 @@ gpui_kit::actions!(
         ShowWip,
         StageSelection,
         UnstageSelection,
+        Fetch,
+        Pull,
+        Push,
+        NewBranch,
+        StashChanges,
+        PopStash,
     ]
 );
 
@@ -90,6 +96,12 @@ pub fn init(cx: &mut App) {
         KeyBinding::new(secondary!(mac, "shift-w"), ShowWip, Some(REPO_CONTEXT)),
         KeyBinding::new("s", StageSelection, Some("DiffPane")),
         KeyBinding::new("u", UnstageSelection, Some("DiffPane")),
+        KeyBinding::new(secondary!(mac, "shift-f"), Fetch, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-l"), Pull, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-k"), Push, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "b"), NewBranch, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "alt-s"), StashChanges, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "alt-p"), PopStash, Some(REPO_CONTEXT)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
@@ -117,6 +129,16 @@ pub fn init(cx: &mut App) {
             MenuItem::action("選択行をステージ解除", UnstageSelection),
             MenuItem::separator(),
             MenuItem::action("コミット", CommitChanges),
+        ]),
+        Menu::new("ブランチ").items([
+            MenuItem::action("フェッチ", Fetch),
+            MenuItem::action("プル", Pull),
+            MenuItem::action("プッシュ", Push),
+            MenuItem::separator(),
+            MenuItem::action("新しいブランチ…", NewBranch),
+            MenuItem::separator(),
+            MenuItem::action("変更をスタッシュ…", StashChanges),
+            MenuItem::action("最新のスタッシュをポップ", PopStash),
         ]),
         Menu::new("差分").items([
             MenuItem::action("次のファイル", NextFile),
