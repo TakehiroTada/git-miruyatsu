@@ -2217,6 +2217,7 @@ dependencies = [
  "log",
  "miru-git",
  "miru-graph",
+ "notify",
  "serde",
  "serde_json",
  "tempfile",

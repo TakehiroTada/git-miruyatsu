@@ -123,3 +123,39 @@ fn paint_row(row: &GraphRow, style: &NodeStyle, bounds: Bounds<Pixels>, window: 
         window.paint_quad(fill(node, color).corner_radii(px(radius)));
     }
 }
+
+/// The node of the WIP row: a dashed hollow circle in HEAD's lane.
+pub fn wip_cell(lane: u16, color: Hsla, width: Pixels) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _cx: &mut App| {
+            let cx = lane_x(&bounds, lane);
+            let middle = bounds.origin.y + bounds.size.height / 2.;
+            let r = px(NODE_RADIUS);
+            // Dashed line down to the history below.
+            let mut line = PathBuilder::stroke(px(LINE_WIDTH)).dash_array(&[px(3.), px(3.)]);
+            line.move_to(point(cx, middle + r));
+            line.line_to(point(cx, bounds.origin.y + bounds.size.height));
+            if let Ok(path) = line.build() {
+                window.paint_path(path, color);
+            }
+            let mut circle = PathBuilder::stroke(px(LINE_WIDTH)).dash_array(&[px(2.5), px(2.)]);
+            let segments = 16;
+            for i in 0..=segments {
+                let angle = std::f32::consts::TAU * i as f32 / segments as f32;
+                let p = point(cx + r * angle.cos(), middle + r * angle.sin());
+                if i == 0 {
+                    circle.move_to(p);
+                } else {
+                    circle.line_to(p);
+                }
+            }
+            if let Ok(path) = circle.build() {
+                window.paint_path(path, color);
+            }
+        },
+    )
+    .w(width)
+    .h_full()
+    .flex_none()
+}

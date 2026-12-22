@@ -101,7 +101,6 @@ impl Repository {
     }
 
     /// Runs git with `stdin` piped in.
-    #[allow(dead_code)] // used by staging and commit (Phase 3)
     pub(crate) fn run_with_input<I, S>(&self, args: I, input: &[u8]) -> Result<Vec<u8>>
     where
         I: IntoIterator<Item = S>,

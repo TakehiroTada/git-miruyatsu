@@ -22,6 +22,7 @@ dirs.workspace = true
 log.workspace = true
 env_logger.workspace = true
 chrono.workspace = true
+notify.workspace = true
 
 [dev-dependencies]
 gpui-kit = { workspace = true, features = ["test-support"] }

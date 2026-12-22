@@ -7,6 +7,7 @@ mod graph;
 mod repo_state;
 mod repo_view;
 mod settings;
+mod watcher;
 mod workspace;
 
 use std::path::PathBuf;

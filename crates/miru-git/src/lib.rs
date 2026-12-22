@@ -6,14 +6,19 @@
 //! (`-z`, porcelain) and parsed here; the UI never parses Git output itself.
 
 mod log;
+mod patch;
 mod refs;
 mod repo;
 mod show;
+mod status;
+mod worktree;
 
 pub use log::{Commit, History, Oid};
+pub use patch::{ApplyDirection, FilePatch, Hunk, LineKind, PatchLine, Side};
 pub use refs::{Head, RefInfo, RefKind, Refs, StashInfo};
 pub use repo::{Repository, git_executable, git_version};
 pub use show::CommitDetail;
+pub use status::{ChangeKind, FileStatus, WorkingTreeStatus};
 
 use std::path::PathBuf;
 

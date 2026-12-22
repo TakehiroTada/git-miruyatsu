@@ -353,3 +353,6 @@ GPUI の `actions!` で定義し、OS 別にキーマップを読み込む（`se
 - **コミット読み込み**は `git log --topo-order -z` を 1 回実行して全件パースする（既定上限 50,000 件、設定可能）。表示用メタデータの遅延ロードは上限を超える規模が必要になった時点で導入する。
 - **差分表示**は gpui-component の `Diff` を採用し、独自の `miru-highlight` クレートは作らない。行単位ステージングは `Diff` の行選択（`DiffLineRange`）を `miru-git` の patch ビルダーで部分パッチに変換し、`git apply --cached` で適用する。
 - **UI 検証**には gpui-kit の `driver` feature（`cargo run --features driver` + `GPUI_KIT_DRIVER=stdin`）でスクリーンショットを撮る。
+- **作業ツリーの監視**は notify でワークツリーと `.git` を再帰監視し、400 ms ごとにイベントをまとめて処理する。`.git/refs`・`HEAD`・`packed-refs` の変化は履歴の再読み込み、`index` やワークツリーの変化は `git status` の再取得のみ行う。自分自身の git 操作中（`busy`）は監視結果を無視し、操作の完了時に明示的に再取得する。
+- **書き込み操作**（stage / unstage / discard / 部分適用 / commit）は `RepoState::run_operation` でリポジトリごとに直列化し、失敗時は通知を表示する。部分パッチは `git apply --recount --cached [-R]` で適用するため、hunk ヘッダの行数ずれは git 側で補正される。
+- **WIP 行**: 作業ツリーに変更があるとき、グラフ最上段に HEAD のレーンから伸びる破線ノードとして表示する。選択すると右ペインがステージング／コミットパネルに切り替わる。

@@ -324,6 +324,24 @@ impl RepoView {
                         )
                     })
             })
+            .when_some(
+                state.status.as_ref().filter(|s| !s.is_clean()),
+                |this, status| {
+                    this.child(
+                        div()
+                            .text_color(theme.warning)
+                            .child(format!("● {} 件の変更", status.change_count())),
+                    )
+                },
+            )
+            .when_some(
+                state
+                    .status
+                    .as_ref()
+                    .filter(|s| s.upstream.is_some() && (s.ahead > 0 || s.behind > 0)),
+                |this, status| this.child(format!("↑{} ↓{}", status.ahead, status.behind)),
+            )
+            .when(state.busy > 0, |this| this.child("実行中…"))
             .when(state.loading, |this| this.child("更新中…"))
             .child(div().flex_1())
             .child(state.repository.workdir().display().to_string())

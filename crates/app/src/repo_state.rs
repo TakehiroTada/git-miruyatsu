@@ -1,9 +1,13 @@
 //! The data model of one open repository, shared by its views.
 
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
-use miru_git::{History, Refs, Repository};
+use miru_git::{History, Refs, Repository, WorkingTreeStatus};
 use miru_graph::GraphRow;
 
 use crate::graph::PALETTE_SIZE;
@@ -57,15 +61,32 @@ impl Snapshot {
 pub enum RepoEvent {
     /// A refresh finished and replaced the snapshot.
     Reloaded,
+    /// The working tree status was re-read.
+    StatusChanged,
+    /// A Git operation failed; the message is git's own.
+    OperationFailed { title: String, message: String },
 }
+
+/// How often file-system events are collected. Bursts (a build, a checkout)
+/// within one interval cost a single refresh.
+const WATCH_INTERVAL: Duration = Duration::from_millis(400);
 
 pub struct RepoState {
     pub repository: Repository,
     pub snapshot: Option<Arc<Snapshot>>,
+    pub status: Option<Arc<WorkingTreeStatus>>,
     pub loading: bool,
     pub error: Option<String>,
+    /// Operations running or queued.
+    pub busy: usize,
     generation: usize,
+    status_generation: usize,
+    /// Serializes write operations: concurrent git commands would fight over
+    /// `index.lock`.
+    op_lock: Arc<Mutex<()>>,
     _load_task: Task<()>,
+    _status_task: Task<()>,
+    _watch_task: Task<()>,
 }
 
 impl EventEmitter<RepoEvent> for RepoState {}
@@ -75,13 +96,126 @@ impl RepoState {
         let mut this = Self {
             repository,
             snapshot: None,
+            status: None,
             loading: false,
             error: None,
+            busy: 0,
             generation: 0,
+            status_generation: 0,
+            op_lock: Arc::default(),
             _load_task: Task::ready(()),
+            _status_task: Task::ready(()),
+            _watch_task: Task::ready(()),
         };
         this.reload(cx);
+        this.reload_status(cx);
+        this.start_watching(cx);
         this
+    }
+
+    fn start_watching(&mut self, cx: &mut Context<Self>) {
+        let watcher = match crate::watcher::RepoWatcher::new(
+            self.repository.workdir(),
+            self.repository.git_dir(),
+        ) {
+            Ok(watcher) => watcher,
+            Err(error) => {
+                log::warn!("file watching disabled: {error}");
+                return;
+            }
+        };
+        self._watch_task = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(WATCH_INTERVAL).await;
+                let changes = watcher.poll();
+                if !changes.any() {
+                    continue;
+                }
+                let alive = this.update(cx, |this, cx| {
+                    // Our own operations refresh when they finish.
+                    if this.busy > 0 {
+                        return;
+                    }
+                    if changes.refs {
+                        this.reload(cx);
+                    }
+                    if changes.status {
+                        this.reload_status(cx);
+                    }
+                });
+                if alive.is_err() {
+                    break;
+                }
+            }
+        });
+    }
+
+    /// Re-reads `git status` in the background.
+    pub fn reload_status(&mut self, cx: &mut Context<Self>) {
+        self.status_generation += 1;
+        let generation = self.status_generation;
+        let repository = self.repository.clone();
+        self._status_task = cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { repository.status() })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                if this.status_generation != generation {
+                    return;
+                }
+                match result {
+                    Ok(status) => {
+                        let status = Arc::new(status);
+                        if this.status.as_deref() != Some(&*status) {
+                            this.status = Some(status);
+                            cx.emit(RepoEvent::StatusChanged);
+                            cx.notify();
+                        }
+                    }
+                    Err(error) => log::warn!("git status failed: {error}"),
+                }
+            });
+        });
+    }
+
+    /// Runs a write operation in the background, one at a time, then
+    /// refreshes what it may have changed.
+    pub fn run_operation(
+        &mut self,
+        title: impl Into<String>,
+        reload_history: bool,
+        operation: impl FnOnce(&Repository) -> miru_git::Result<()> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let title = title.into();
+        let repository = self.repository.clone();
+        let lock = self.op_lock.clone();
+        self.busy += 1;
+        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    operation(&repository)
+                })
+                .await;
+            this.update(cx, |this, cx| {
+                this.busy -= 1;
+                if let Err(error) = &result {
+                    cx.emit(RepoEvent::OperationFailed {
+                        title,
+                        message: error.to_string(),
+                    });
+                }
+                this.reload_status(cx);
+                if reload_history {
+                    this.reload(cx);
+                }
+                cx.notify();
+                result.is_ok()
+            })
+            .unwrap_or(false)
+        })
     }
 
     /// Re-reads history and refs in the background.
