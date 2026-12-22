@@ -2,7 +2,7 @@
 
 GPUI (Rust) で作る、Windows / macOS / Linux 対応の GitKraken ライクな Git クライアント。
 
-- ステータス: 設計ドラフト v0.1（2026-12-22）
+- ステータス: v0.2（2026-12-22, 実装開始に合わせて技術選定を更新。差分は §12 参照）
 - 方針: **まず高速で見やすい「ビューワー」を完成させ、その上に操作系（stage / commit / branch / merge …）を段階的に積む**
 
 ---
@@ -27,12 +27,11 @@ GPUI (Rust) で作る、Windows / macOS / Linux 対応の GitKraken ライクな
 
 | 用途 | 採用 | 理由 |
 |---|---|---|
-| UI | **gpui**（Zed 製） | GPU 描画・高速。Metal / DirectX / Vulkan(blade) で 3 OS 対応 |
-| UI 部品 | **gpui-component**（longbridge） | 仮想リスト、テーブル、Resizable パネル、Tree、Input(IME 対応)、テーマが揃っている。不足分は自作 |
-| Git 読み取り | **gix**（gitoxide） | Pure Rust で C 依存なし→クロスビルドが楽。commit-graph ファイル対応でコミット走査が速い |
-| Git 書き込み・ネットワーク | **`git` CLI** をサブプロセス実行 | ユーザーの認証ヘルパー / SSH / hooks / config をそのまま尊重できる。挙動が公式と一致 |
-| 差分計算 | gix の blob diff（imara-diff） | 高速。行単位 diff + 単語単位ハイライトにも流用 |
-| シンタックスハイライト | **syntect**（将来 tree-sitter 検討） | 言語定義が豊富で導入が軽い |
+| UI | **gpui 0.3**（Zed 製）を **gpui-kit 1.1** 経由で利用 | GPU 描画・高速。Metal / Direct3D 11 / WGPU(Vulkan) で 3 OS 対応 |
+| UI 部品 | **gpui-component 1.1**（gpui-kit に同梱） | 仮想リスト、Resizable パネル、Tab、Input(IME 対応)、**Diff ビュー（unified/split・行選択・syntect ハイライト内蔵）**、通知、メニュー |
+| Git（読み書きとも） | **`git` CLI** をサブプロセス実行 | ユーザーの認証ヘルパー / SSH / hooks / config をそのまま尊重できる。挙動が公式と一致。出力は `-z` / porcelain 形式で受けて `miru-git` でパース |
+| Git 高速読み取り（将来） | gix（gitoxide） | 超大規模リポジトリで CLI がボトルネックになったら `miru-git` 内部で差し替え |
+| 差分表示・ハイライト | gpui-component の `Diff` + `syntect` feature | `git diff` の unified patch をそのまま `DiffFile::parse` に渡せる |
 | ファイル監視 | **notify**（+ debouncer） | `.git/` と作業ツリーの変更検知 |
 | 設定 | serde + toml, `dirs` | `~/.config/git-miruyatsu/settings.toml` 等 OS 標準パス |
 | ログ | tracing / tracing-subscriber | |
@@ -76,8 +75,7 @@ git-miruyatsu/
 │  │   ├─ gix_backend.rs      # 読み取り実装
 │  │   └─ cli.rs              # git CLI 実行（書き込み・fetch/push）
 │  ├─ miru-graph/             # コミットグラフのレーン割当（純粋ロジック）
-│  ├─ miru-highlight/         # syntect ラッパ、diff 行 → スタイル付き span
-│  └─ miru-app/               # GPUI アプリ本体（main.rs, views/, state/, actions.rs, theme/）
+│  └─ app/                    # GPUI アプリ本体（パッケージ git-miruyatsu, バイナリ gitmiru）
 └─ assets/                    # アイコン, フォント, テーマ, syntect dump
 ```
 
@@ -346,3 +344,12 @@ GPUI の `actions!` で定義し、OS 別にキーマップを読み込む（`se
 3. **アプリ名・バイナリ名**: 仮に `git-miruyatsu` / コマンド `miru`
 4. **ライセンス**: GPUI は Apache-2.0。本プロジェクトのライセンス
 5. **アバター表示**: Gravatar 等の外部通信を行うか（既定オフ推奨）
+
+---
+
+## 12. 実装メモ（v0.1 → v0.2 の変更点）
+
+- **Git アクセスは当面すべて `git` CLI**。設計当初は読み取りを gix にする案だったが、(1) ユーザー設定・hooks との完全一致、(2) gix の API 追従コスト、(3) ビルド時間を考慮し、`miru-git` の内部実装として CLI に一本化した。公開 API は `Repository` のメソッドに閉じているので、性能が必要になった箇所だけ後から gix に差し替えられる。
+- **コミット読み込み**は `git log --topo-order -z` を 1 回実行して全件パースする（既定上限 50,000 件、設定可能）。表示用メタデータの遅延ロードは上限を超える規模が必要になった時点で導入する。
+- **差分表示**は gpui-component の `Diff` を採用し、独自の `miru-highlight` クレートは作らない。行単位ステージングは `Diff` の行選択（`DiffLineRange`）を `miru-git` の patch ビルダーで部分パッチに変換し、`git apply --cached` で適用する。
+- **UI 検証**には gpui-kit の `driver` feature（`cargo run --features driver` + `GPUI_KIT_DRIVER=stdin`）でスクリーンショットを撮る。
