@@ -37,6 +37,9 @@ gpui_kit::actions!(
         NewBranch,
         StashChanges,
         PopStash,
+        UndoLast,
+        ContinueOperation,
+        AbortOperation,
     ]
 );
 
@@ -139,6 +142,10 @@ pub fn init(cx: &mut App) {
             MenuItem::separator(),
             MenuItem::action("変更をスタッシュ…", StashChanges),
             MenuItem::action("最新のスタッシュをポップ", PopStash),
+            MenuItem::separator(),
+            MenuItem::action("直前の操作を取り消す…", UndoLast),
+            MenuItem::action("マージ / リベースを続行", ContinueOperation),
+            MenuItem::action("マージ / リベースを中止…", AbortOperation),
         ]),
         Menu::new("差分").items([
             MenuItem::action("次のファイル", NextFile),

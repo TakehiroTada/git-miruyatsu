@@ -134,7 +134,7 @@ impl Repository {
     }
 }
 
-fn check(output: Output) -> Result<Vec<u8>> {
+pub(crate) fn check(output: Output) -> Result<Vec<u8>> {
     if output.status.success() {
         Ok(output.stdout)
     } else {

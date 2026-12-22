@@ -44,6 +44,10 @@ impl RepoView {
         let Some(status) = self.status(cx) else {
             return;
         };
+        if self.show_wip_on_status && !status.is_clean() {
+            self.show_wip_on_status = false;
+            self.select_wip(cx);
+        }
         if self.wip_selected && status.is_clean() {
             self.wip_selected = false;
             self.close_diff(cx);
@@ -105,12 +109,17 @@ impl RepoView {
                     .iter()
                     .any(|f| f.path == path && f.kind == ChangeKind::Untracked)
             });
+        let conflicted = self
+            .status(cx)
+            .is_some_and(|status| status.conflicted.iter().any(|f| f.path == path));
         let repository = self.repository(cx).clone();
         let shared_path: SharedString = path.clone().into();
         self._worktree_diff_task = cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
-                    let patch = if untracked {
+                    let patch = if conflicted {
+                        repository.conflict_patch(&path)
+                    } else if untracked {
                         repository.untracked_patch(&path)
                     } else {
                         repository.diff_path(&path, staged)
@@ -125,7 +134,9 @@ impl RepoView {
                     this.diff_source = DiffSource::Worktree {
                         staged,
                         untracked,
-                        patch: patch.map(Arc::new),
+                        // A conflict diff is against HEAD, not the index:
+                        // no line-level staging.
+                        patch: patch.filter(|_| !conflicted).map(Arc::new),
                     };
                     this.diff_path = Some(shared_path);
                     this.diff.update(cx, |state, cx| {

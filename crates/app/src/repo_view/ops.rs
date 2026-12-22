@@ -12,7 +12,7 @@ use gpui_kit::{
         menu::{PopupMenu, PopupMenuItem},
     },
 };
-use miru_git::PullMode;
+use miru_git::{PullMode, ResetMode};
 
 use super::*;
 
@@ -642,6 +642,7 @@ impl RepoView {
     pub(super) fn ref_menu(
         view: WeakEntity<RepoView>,
         info: RefInfo,
+        current: Option<String>,
         menu: PopupMenu,
     ) -> PopupMenu {
         let item = |label: &str, f: ViewFn| {
@@ -654,6 +655,35 @@ impl RepoView {
         let name = info.name.clone();
         let target = info.target.to_string();
         let is_head = info.is_head;
+        // Merge / rebase with the checked-out branch.
+        let integrate = |menu: PopupMenu| -> PopupMenu {
+            let Some(current) = current.clone().filter(|_| !is_head) else {
+                return menu;
+            };
+            // Short names give git's usual messages ("Merge branch 'x'").
+            let rev = info.name.clone();
+            let merge = {
+                let (rev, name) = (rev.clone(), name.clone());
+                menu_item(
+                    &view,
+                    format!("{name} を {current} にマージ…"),
+                    move |this, window, cx| {
+                        this.prompt_merge(rev.clone(), name.clone(), window, cx)
+                    },
+                )
+            };
+            let rebase = {
+                let (rev, name) = (rev.clone(), name.clone());
+                menu_item(
+                    &view,
+                    format!("{current} を {name} にリベース…"),
+                    move |this, window, cx| {
+                        this.confirm_rebase(rev.clone(), name.clone(), window, cx)
+                    },
+                )
+            };
+            menu.separator().item(merge).item(rebase)
+        };
         match &info.kind {
             RefKind::LocalBranch => {
                 let checkout = {
@@ -700,9 +730,7 @@ impl RepoView {
                     .disabled(is_head)
                     .danger()
                 };
-                menu.item(checkout)
-                    .item(new_branch)
-                    .item(rename)
+                integrate(menu.item(checkout).item(new_branch).item(rename))
                     .separator()
                     .item(push)
                     .separator()
@@ -736,8 +764,7 @@ impl RepoView {
                     )
                     .danger()
                 };
-                menu.item(checkout)
-                    .item(new_branch)
+                integrate(menu.item(checkout).item(new_branch))
                     .separator()
                     .item(delete)
             }
@@ -776,8 +803,8 @@ impl RepoView {
                     )
                     .danger()
                 };
-                menu.item(checkout)
-                    .item(new_branch)
+                integrate(menu.item(checkout).item(new_branch))
+                    .separator()
                     .item(push)
                     .separator()
                     .item(delete)
@@ -816,7 +843,14 @@ impl RepoView {
     }
 
     /// Context menu entries for a commit row.
-    pub(super) fn commit_menu(view: WeakEntity<RepoView>, id: Oid, menu: PopupMenu) -> PopupMenu {
+    pub(super) fn commit_menu(
+        view: WeakEntity<RepoView>,
+        id: Oid,
+        is_head: bool,
+        menu: PopupMenu,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
+    ) -> PopupMenu {
         let item = |label: &str, f: ViewFn| {
             let view = view.clone();
             PopupMenuItem::new(label.to_owned()).on_click(move |_, window, cx| {
@@ -860,10 +894,43 @@ impl RepoView {
                 }),
             )
         };
+        let cherry_pick = {
+            let id = id.clone();
+            menu_item(
+                &view,
+                "cherry-pick（HEAD に適用）",
+                move |this, window, cx| this.cherry_pick(id.clone(), window, cx),
+            )
+            .disabled(is_head)
+        };
+        let revert = {
+            let id = id.clone();
+            menu_item(
+                &view,
+                "revert（打ち消すコミットを作成）",
+                move |this, window, cx| this.revert_commit(id.clone(), window, cx),
+            )
+        };
+        let reset_view = view.clone();
+        let reset_id = id.clone();
         menu.item(branch)
             .item(tag)
             .separator()
             .item(checkout)
+            .separator()
+            .item(cherry_pick)
+            .item(revert)
+            .submenu("ここにリセット", window, cx, move |menu, _, _| {
+                let entry = |label: &str, mode: ResetMode| {
+                    let id = reset_id.clone();
+                    menu_item(&reset_view, label.to_owned(), move |this, window, cx| {
+                        this.confirm_reset(id.clone(), mode, window, cx)
+                    })
+                };
+                menu.item(entry("soft（変更をステージに残す）", ResetMode::Soft))
+                    .item(entry("mixed（変更を作業ツリーに残す）", ResetMode::Mixed))
+                    .item(entry("hard（変更を破棄）…", ResetMode::Hard).danger())
+            })
             .separator()
             .item(copy)
     }
@@ -967,6 +1034,19 @@ impl RepoView {
                 }
             });
 
+        let undo = self.snapshot(cx).and_then(|s| s.undo.clone());
+        let undo = Button::new("toolbar-undo")
+            .ghost()
+            .small()
+            .icon(IconName::Undo2)
+            .label("元に戻す")
+            .tooltip(match &undo {
+                Some(action) => format!("取り消す: {}", action.description),
+                None => "取り消せる操作がありません".to_owned(),
+            })
+            .disabled(undo.is_none() || state.busy > 0)
+            .on_click(cx.listener(|this, _, window, cx| this.confirm_undo(window, cx)));
+
         let branch = Button::new("toolbar-branch")
             .ghost()
             .small()
@@ -1045,6 +1125,8 @@ impl RepoView {
             .border_b_1()
             .border_color(theme.border)
             .bg(theme.title_bar)
+            .child(undo)
+            .child(div().w(px(1.)).h(px(20.)).mx_1().bg(theme.border))
             .child(fetch)
             .child(pull)
             .child(count(behind))
@@ -1084,4 +1166,18 @@ pub(super) fn refocus(
             let _ = view.update(cx, |this, cx| this.graph_focus.focus(window, cx));
         });
     }
+}
+
+/// A menu entry that runs `f` on the view.
+pub(super) fn menu_item(
+    view: &WeakEntity<RepoView>,
+    label: impl Into<SharedString>,
+    f: impl Fn(&mut RepoView, &mut Window, &mut Context<RepoView>) + 'static,
+) -> PopupMenuItem {
+    let view = view.clone();
+    let f = Rc::new(f);
+    PopupMenuItem::new(label).on_click(move |_, window, cx| {
+        let f = f.clone();
+        let _ = view.update(cx, |this, cx| f(this, window, cx));
+    })
 }

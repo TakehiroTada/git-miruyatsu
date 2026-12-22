@@ -3,6 +3,7 @@
 mod details;
 mod diff_pane;
 mod graph_table;
+mod history;
 mod ops;
 mod sidebar;
 mod wip_panel;
@@ -141,6 +142,8 @@ pub struct RepoView {
     summary: Entity<InputState>,
     description: Entity<TextareaState>,
     amend: bool,
+    /// Select the WIP row when the next status shows changes.
+    show_wip_on_status: bool,
     detail: Detail,
     detail_generation: usize,
     _detail_task: Task<()>,
@@ -227,6 +230,7 @@ impl RepoView {
             summary,
             description,
             amend: false,
+            show_wip_on_status: false,
             detail: Detail::None,
             detail_generation: 0,
             _detail_task: Task::ready(()),
@@ -590,6 +594,7 @@ impl Render for RepoView {
         };
         let status = self.render_status_bar(snapshot.as_ref(), cx);
         let toolbar = self.render_toolbar(cx);
+        let banner = self.render_operation_banner(cx);
         v_flex()
             .size_full()
             .key_context(REPO_CONTEXT)
@@ -634,6 +639,13 @@ impl Render for RepoView {
                 this.apply_selection(LineAction::Unstage, false, window, cx)
             }))
             .on_action(cx.listener(|this, _: &Fetch, _, cx| this.fetch(cx)))
+            .on_action(cx.listener(|this, _: &UndoLast, window, cx| this.confirm_undo(window, cx)))
+            .on_action(cx.listener(|this, _: &ContinueOperation, window, cx| {
+                this.continue_operation(window, cx)
+            }))
+            .on_action(
+                cx.listener(|this, _: &AbortOperation, window, cx| this.confirm_abort(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &Pull, window, cx| {
                 this.pull(miru_git::PullMode::FastForwardOnly, window, cx)
             }))
@@ -658,6 +670,7 @@ impl Render for RepoView {
                 cx.listener(|this, _, window, cx| this.ensure_focus(window, cx)),
             )
             .child(toolbar)
+            .children(banner)
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("repo-panes")

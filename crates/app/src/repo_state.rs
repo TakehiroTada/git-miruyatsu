@@ -10,7 +10,9 @@ use std::{
 };
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
-use miru_git::{CancelToken, History, Progress, Refs, Repository, WorkingTreeStatus};
+use miru_git::{
+    CancelToken, History, InProgress, Progress, Refs, Repository, UndoAction, WorkingTreeStatus,
+};
 use miru_graph::GraphRow;
 
 use crate::graph::PALETTE_SIZE;
@@ -30,6 +32,8 @@ pub struct Snapshot {
     pub refs_by_row: HashMap<u32, Vec<usize>>,
     /// Row of the commit HEAD points at.
     pub head_row: Option<u32>,
+    /// What "undo" would revert, from the reflog.
+    pub undo: Option<UndoAction>,
 }
 
 impl Snapshot {
@@ -54,7 +58,9 @@ impl Snapshot {
             indices.sort_by_key(|&ix| !refs.refs[ix].is_head);
         }
         let head_row = refs.head.target().and_then(|id| history.get(id));
+        let undo = repository.undo_action().ok().flatten();
         Ok(Self {
+            undo,
             history,
             rows,
             max_lanes,
@@ -100,6 +106,8 @@ pub struct RepoState {
     pub repository: Repository,
     pub snapshot: Option<Arc<Snapshot>>,
     pub status: Option<Arc<WorkingTreeStatus>>,
+    /// A merge / rebase / cherry-pick / revert stopped part-way.
+    pub in_progress: Option<InProgress>,
     pub loading: bool,
     pub error: Option<String>,
     /// Operations running or queued.
@@ -124,6 +132,7 @@ impl RepoState {
             repository,
             snapshot: None,
             status: None,
+            in_progress: None,
             loading: false,
             error: None,
             busy: 0,
@@ -185,17 +194,24 @@ impl RepoState {
         let repository = self.repository.clone();
         self._status_task = cx.spawn(async move |this, cx| {
             let result = cx
-                .background_spawn(async move { repository.status() })
+                .background_spawn(async move {
+                    repository
+                        .status()
+                        .map(|status| (status, repository.in_progress()))
+                })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.status_generation != generation {
                     return;
                 }
                 match result {
-                    Ok(status) => {
+                    Ok((status, in_progress)) => {
                         let status = Arc::new(status);
-                        if this.status.as_deref() != Some(&*status) {
+                        if this.status.as_deref() != Some(&*status)
+                            || this.in_progress != in_progress
+                        {
                             this.status = Some(status);
+                            this.in_progress = in_progress;
                             cx.emit(RepoEvent::StatusChanged);
                             cx.notify();
                         }
@@ -215,6 +231,19 @@ impl RepoState {
         operation: impl FnOnce(&Repository) -> miru_git::Result<()> + Send + 'static,
         cx: &mut Context<Self>,
     ) -> Task<bool> {
+        let task = self.run_operation_with(title, reload_history, operation, cx);
+        cx.spawn(async move |_, _| task.await.is_some())
+    }
+
+    /// Like [`Self::run_operation`], returning the operation's value on
+    /// success.
+    pub fn run_operation_with<T: Send + 'static>(
+        &mut self,
+        title: impl Into<String>,
+        reload_history: bool,
+        operation: impl FnOnce(&Repository) -> miru_git::Result<T> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<T>> {
         let title = title.into();
         let repository = self.repository.clone();
         let lock = self.op_lock.clone();
@@ -240,9 +269,10 @@ impl RepoState {
                     this.reload(cx);
                 }
                 cx.notify();
-                result.is_ok()
+                result.ok()
             })
-            .unwrap_or(false)
+            .ok()
+            .flatten()
         })
     }
 

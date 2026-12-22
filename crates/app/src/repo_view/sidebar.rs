@@ -1,6 +1,8 @@
 #![allow(unused_imports)]
 use gpui_kit::component::menu::ContextMenuExt as _;
 
+use super::history::{DraggedRef, drag_preview};
+
 use super::*;
 
 impl RepoView {
@@ -145,6 +147,27 @@ impl RepoView {
                                                 .text_color(theme.success),
                                         )
                                     })
+                                    .on_drag(DraggedRef(info.clone()), drag_preview)
+                                    .drag_over::<DraggedRef>(|style, _, _, cx| {
+                                        style.bg(cx.theme().list_active)
+                                    })
+                                    .on_drop({
+                                        let view = view.clone();
+                                        let info = info.clone();
+                                        move |dragged: &DraggedRef, window, cx| {
+                                            let (dragged, info) = (dragged.0.clone(), info.clone());
+                                            let _ = view.update(cx, |this, cx| {
+                                                let target = info.target.clone();
+                                                this.on_ref_dropped(
+                                                    dragged,
+                                                    Some(info),
+                                                    target,
+                                                    window,
+                                                    cx,
+                                                )
+                                            });
+                                        }
+                                    })
                                     .on_click({
                                         let view = view.clone();
                                         let info = info.clone();
@@ -161,8 +184,16 @@ impl RepoView {
                                     })
                                     .context_menu({
                                         let info = info.clone();
-                                        move |menu, _, _| {
-                                            RepoView::ref_menu(view.clone(), info.clone(), menu)
+                                        move |menu, _, cx| {
+                                            let current = view
+                                                .upgrade()
+                                                .and_then(|v| v.read(cx).current_branch(cx));
+                                            RepoView::ref_menu(
+                                                view.clone(),
+                                                info.clone(),
+                                                current,
+                                                menu,
+                                            )
                                         }
                                     })
                                     .into_any_element()

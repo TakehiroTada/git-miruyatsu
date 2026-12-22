@@ -1,6 +1,8 @@
 //! The right-hand panel for the WIP row: unstaged and staged files and the
 //! commit message.
 
+use gpui_kit::component::menu::DropdownMenu as _;
+
 use super::*;
 
 #[derive(Clone)]
@@ -170,25 +172,79 @@ impl RepoView {
                                             .text_color(theme.muted_foreground)
                                             .child(directory),
                                     )
-                                    .child(
-                                        h_flex()
-                                            .flex_none()
-                                            .gap_1()
-                                            .invisible()
-                                            .group_hover(group, |this| this.visible())
-                                            .when(
-                                                !staged && file.kind != ChangeKind::Conflicted,
-                                                |this| {
-                                                    this.child(
-                                                        Button::new(("wip-discard", ix))
-                                                            .ghost()
-                                                            .xsmall()
-                                                            .icon(IconName::Undo2)
-                                                            .tooltip("変更を破棄")
-                                                            .on_click(move |_, window, cx| {
-                                                                cx.stop_propagation();
-                                                                let file = discard_file.clone();
-                                                                let _ = discard_view.update(
+                                    .when(file.kind == ChangeKind::Conflicted, |this| {
+                                        let path = file.path.clone();
+                                        let view = view.clone();
+                                        this.child(
+                                            Button::new(("wip-resolve", ix))
+                                                .xsmall()
+                                                .outline()
+                                                .label("解決")
+                                                .dropdown_menu(move |menu, _, _| {
+                                                    let entry =
+                                                        |label: &str, ours: Option<bool>| {
+                                                            let path = path.clone();
+                                                            super::ops::menu_item(
+                                                                &view,
+                                                                label.to_owned(),
+                                                                move |this, _, cx| {
+                                                                    this.resolve_conflict(
+                                                                        path.clone(),
+                                                                        ours,
+                                                                        cx,
+                                                                    )
+                                                                },
+                                                            )
+                                                        };
+                                                    let tool = {
+                                                        let path = path.clone();
+                                                        super::ops::menu_item(
+                                                            &view,
+                                                            "マージツールで開く",
+                                                            move |this, window, cx| {
+                                                                this.open_mergetool(
+                                                                    path.clone(),
+                                                                    window,
+                                                                    cx,
+                                                                )
+                                                            },
+                                                        )
+                                                    };
+                                                    menu.item(entry(
+                                                        "現在の内容で解決済みにする",
+                                                        None,
+                                                    ))
+                                                    .separator()
+                                                    .item(entry("自分側（ours）を採用", Some(true)))
+                                                    .item(entry(
+                                                        "取り込む側（theirs）を採用",
+                                                        Some(false),
+                                                    ))
+                                                    .separator()
+                                                    .item(tool)
+                                                }),
+                                        )
+                                    })
+                                    .when(file.kind != ChangeKind::Conflicted, |this| {
+                                        this.child(
+                                            h_flex()
+                                                .flex_none()
+                                                .gap_1()
+                                                .invisible()
+                                                .group_hover(group, |this| this.visible())
+                                                .when(
+                                                    !staged && file.kind != ChangeKind::Conflicted,
+                                                    |this| {
+                                                        this.child(
+                                                            Button::new(("wip-discard", ix))
+                                                                .ghost()
+                                                                .xsmall()
+                                                                .icon(IconName::Undo2)
+                                                                .tooltip("変更を破棄")
+                                                                .on_click(move |_, window, cx| {
+                                                                    cx.stop_propagation();
+                                                                    let file = discard_file.clone();
+                                                                    let _ = discard_view.update(
                                                                     cx,
                                                                     |this, cx| {
                                                                         this.confirm_discard_file(
@@ -196,38 +252,41 @@ impl RepoView {
                                                                         )
                                                                     },
                                                                 );
-                                                            }),
-                                                    )
-                                                },
-                                            )
-                                            .child(
-                                                Button::new(("wip-toggle", ix))
-                                                    .xsmall()
-                                                    .outline()
-                                                    .icon(if staged {
-                                                        IconName::Minus
-                                                    } else {
-                                                        IconName::Plus
-                                                    })
-                                                    .tooltip(if staged {
-                                                        "ステージ解除"
-                                                    } else {
-                                                        "ステージ"
-                                                    })
-                                                    .on_click(move |_, _, cx| {
-                                                        cx.stop_propagation();
-                                                        let path = action_path.clone();
-                                                        let _ =
-                                                            action_view.update(cx, |this, cx| {
-                                                                if staged {
-                                                                    this.unstage_file(path, cx)
-                                                                } else {
-                                                                    this.stage_file(path, cx)
-                                                                }
-                                                            });
-                                                    }),
-                                            ),
-                                    )
+                                                                }),
+                                                        )
+                                                    },
+                                                )
+                                                .child(
+                                                    Button::new(("wip-toggle", ix))
+                                                        .xsmall()
+                                                        .outline()
+                                                        .icon(if staged {
+                                                            IconName::Minus
+                                                        } else {
+                                                            IconName::Plus
+                                                        })
+                                                        .tooltip(if staged {
+                                                            "ステージ解除"
+                                                        } else {
+                                                            "ステージ"
+                                                        })
+                                                        .on_click(move |_, _, cx| {
+                                                            cx.stop_propagation();
+                                                            let path = action_path.clone();
+                                                            let _ = action_view.update(
+                                                                cx,
+                                                                |this, cx| {
+                                                                    if staged {
+                                                                        this.unstage_file(path, cx)
+                                                                    } else {
+                                                                        this.stage_file(path, cx)
+                                                                    }
+                                                                },
+                                                            );
+                                                        }),
+                                                ),
+                                        )
+                                    })
                                     .on_click(move |_, window, cx| {
                                         let path = path.clone();
                                         let _ = view.update(cx, |this, cx| {

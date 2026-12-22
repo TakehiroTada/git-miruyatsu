@@ -11,6 +11,7 @@ mod patch;
 mod refs;
 mod remote;
 mod repo;
+mod rewrite;
 mod show;
 mod status;
 mod worktree;
@@ -20,6 +21,7 @@ pub use patch::{ApplyDirection, FilePatch, Hunk, LineKind, PatchLine, Side};
 pub use refs::{Head, RefInfo, RefKind, Refs, StashInfo};
 pub use remote::{CancelToken, Progress, PullMode, Upstream};
 pub use repo::{Repository, git_executable, git_version};
+pub use rewrite::{InProgress, MergeMode, Outcome, ResetMode, UndoAction};
 pub use show::CommitDetail;
 pub use status::{ChangeKind, FileStatus, WorkingTreeStatus};
 
