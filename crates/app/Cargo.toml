@@ -1,0 +1,34 @@
+[package]
+name = "git-miruyatsu"
+description = "Gitみるやつ — a GitKraken-like Git client built with GPUI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+default-run = "gitmiru"
+
+[[bin]]
+name = "gitmiru"
+path = "src/main.rs"
+
+[dependencies]
+miru-git.workspace = true
+gpui-kit.workspace = true
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+dirs.workspace = true
+log.workspace = true
+env_logger.workspace = true
+
+[dev-dependencies]
+gpui-kit = { workspace = true, features = ["test-support"] }
+tempfile.workspace = true
+
+[package.metadata.packager]
+product-name = "Gitみるやつ"
+identifier = "dev.takenyan.git-miruyatsu"
+
+[features]
+# In-process UI driver for screenshots and scripted verification (debug builds).
+driver = ["gpui-kit/driver"]
