@@ -359,3 +359,6 @@ GPUI の `actions!` で定義し、OS 別にキーマップを読み込む（`se
 - **リモート操作**（fetch / pull / push）は `--progress` を付けて実行し、stderr の `\r` 区切りの進捗行をパースしてツールバーに表示する。キャンセルは子プロセスを kill する。失敗時は進捗行を除き、`error:` / `fatal:` / `hint:` / `[rejected]` の行だけを通知に表示する。プルは既定で `--ff-only`、ドロップダウンでマージ / リベースを選べる。強制プッシュは `--force-with-lease` のみ。
 - **認証**: `GIT_TERMINAL_PROMPT=0` のため対話的なパスワード入力はできず、credential helper / ssh-agent に依存する（askpass 対応は今後の課題）。
 - **軽量タグ**はユーザー設定の `tag.gpgSign` に関わらず `-c tag.gpgSign=false` で作成する（署名付きの注釈タグへの暗黙の変換を避けるため）。
+- **作業途中の操作**（merge / rebase / cherry-pick / revert の途中停止）は `.git` 内の `MERGE_HEAD`・`rebase-merge/`・`CHERRY_PICK_HEAD`・`REVERT_HEAD` から判定し、ステータスと一緒に読み込む。続行するときは `GIT_EDITOR=:` を設定し、エディタを開かずに用意済みのメッセージを使う。
+- **取り消し（undo）**: HEAD の reflog の最新エントリが checkout なら移動元へ戻る。それ以外（commit / merge / rebase / reset）は現在のブランチの reflog の 1 つ前へ `reset --keep` する（未コミットの変更を失う場合は git が拒否する）。
+- **ドラッグ＆ドロップ**: ブランチのラベル（グラフ・サイドバー）をコミット行やブランチへドロップすると、チェックアウト中のブランチとの関係に応じて、マージ / リベース / リセットの選択肢を出す。

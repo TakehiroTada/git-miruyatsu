@@ -20,6 +20,14 @@ impl Repository {
         Ok(String::from_utf8_lossy(&self.run(args)?).into_owned())
     }
 
+    /// A conflicted file (with its conflict markers) compared to HEAD.
+    pub fn conflict_patch(&self, path: &str) -> Result<String> {
+        let mut args = vec!["diff"];
+        args.extend_from_slice(PATCH_ARGS);
+        args.extend(["HEAD", "--", path]);
+        Ok(String::from_utf8_lossy(&self.run(args)?).into_owned())
+    }
+
     /// A "new file" patch for an untracked path, built without git so it
     /// works the same on every platform.
     pub fn untracked_patch(&self, path: &str) -> Result<String> {

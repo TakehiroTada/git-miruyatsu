@@ -1,6 +1,8 @@
 #![allow(unused_imports)]
 use gpui_kit::component::menu::ContextMenuExt as _;
 
+use super::history::{DraggedRef, drag_preview};
+
 use super::*;
 
 impl RepoView {
@@ -114,11 +116,25 @@ impl RepoView {
                                     this.bg(theme.list_hover)
                                 }
                             })
-                            .child(render_ref_labels(
-                                &refs,
-                                lane_color(row.color),
-                                theme.foreground,
-                            ))
+                            .child({
+                                let labels = render_ref_labels(
+                                    &refs,
+                                    lane_color(row.color),
+                                    theme.foreground,
+                                );
+                                // Branch labels can be dragged onto another
+                                // row to merge or rebase.
+                                match refs.first() {
+                                    Some(first) => div()
+                                        .id(("refs", ix))
+                                        .flex_none()
+                                        .cursor_grab()
+                                        .on_drag(DraggedRef((*first).clone()), drag_preview)
+                                        .child(labels)
+                                        .into_any_element(),
+                                    None => labels,
+                                }
+                            })
                             .child(graph_cell(
                                 row.clone(),
                                 NodeStyle {
@@ -175,10 +191,36 @@ impl RepoView {
                                     });
                                 }
                             })
+                            .drag_over::<DraggedRef>(|style, _, _, cx| {
+                                style.bg(cx.theme().list_active)
+                            })
+                            .on_drop({
+                                let view = view.clone();
+                                let id = commit.id.clone();
+                                let target = refs
+                                    .iter()
+                                    .find(|r| matches!(r.kind, RefKind::LocalBranch))
+                                    .or(refs.first())
+                                    .map(|r| (*r).clone());
+                                move |dragged: &DraggedRef, window, cx| {
+                                    let (dragged, target, id) =
+                                        (dragged.0.clone(), target.clone(), id.clone());
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.on_ref_dropped(dragged, target, id, window, cx)
+                                    });
+                                }
+                            })
                             .context_menu({
                                 let id = commit.id.clone();
-                                move |menu, _, _| {
-                                    RepoView::commit_menu(view.clone(), id.clone(), menu)
+                                move |menu, window, cx| {
+                                    RepoView::commit_menu(
+                                        view.clone(),
+                                        id.clone(),
+                                        is_head,
+                                        menu,
+                                        window,
+                                        cx,
+                                    )
                                 }
                             })
                             .into_any_element()

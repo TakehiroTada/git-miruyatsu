@@ -81,7 +81,14 @@ pub fn classify(path: &Path, workdir: &Path, git_dir: &Path) -> Changes {
             || relative == "FETCH_HEAD"
             || relative == "MERGE_HEAD"
             || relative.starts_with("refs/");
-        let status = relative == "index" || relative == "HEAD" || relative == "MERGE_HEAD";
+        // Merges, rebases, cherry-picks and reverts in progress.
+        let operation = matches!(
+            relative.as_str(),
+            "MERGE_HEAD" | "CHERRY_PICK_HEAD" | "REVERT_HEAD" | "ORIG_HEAD"
+        ) || relative.starts_with("rebase-merge")
+            || relative.starts_with("rebase-apply");
+        let refs = refs || operation;
+        let status = relative == "index" || relative == "HEAD" || operation;
         let lock = relative.ends_with(".lock");
         return Changes {
             refs: refs && !lock,
