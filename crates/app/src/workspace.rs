@@ -96,7 +96,7 @@ impl Workspace {
         if let Some(ix) = self
             .tabs
             .iter()
-            .position(|tab| tab.read(cx).repository().workdir() == workdir)
+            .position(|tab| tab.read(cx).repository(cx).workdir() == workdir)
         {
             self.active = ix;
             cx.notify();
@@ -115,7 +115,7 @@ impl Workspace {
         self.settings.open_repositories = self
             .tabs
             .iter()
-            .map(|tab| tab.read(cx).repository().workdir().to_path_buf())
+            .map(|tab| tab.read(cx).repository(cx).workdir().to_path_buf())
             .collect();
         self.settings.save();
     }
@@ -181,7 +181,7 @@ impl Workspace {
 
     fn render_title_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let tabs = self.tabs.iter().enumerate().map(|(ix, tab)| {
-            let title = tab.read(cx).title();
+            let title = tab.read(cx).title(cx);
             Tab::new().label(title).suffix(
                 Button::new(SharedString::from(format!("close-tab-{ix}")))
                     .ghost()

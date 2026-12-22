@@ -1,6 +1,3 @@
-// Phase 0 only exposes `open`; the command helpers are used from Phase 1.
-#![allow(dead_code)]
-
 use std::{
     ffi::OsStr,
     io::Write as _,
@@ -104,6 +101,7 @@ impl Repository {
     }
 
     /// Runs git with `stdin` piped in.
+    #[allow(dead_code)] // used by staging and commit (Phase 3)
     pub(crate) fn run_with_input<I, S>(&self, args: I, input: &[u8]) -> Result<Vec<u8>>
     where
         I: IntoIterator<Item = S>,
@@ -219,6 +217,8 @@ pub(crate) mod test_support {
             git(dir.path(), &["config", "user.name", "Test User"]);
             git(dir.path(), &["config", "user.email", "test@example.com"]);
             git(dir.path(), &["config", "commit.gpgsign", "false"]);
+            git(dir.path(), &["config", "tag.gpgsign", "false"]);
+            git(dir.path(), &["config", "core.autocrlf", "false"]);
             let repo = Repository::open(dir.path()).unwrap();
             Self { dir, repo }
         }

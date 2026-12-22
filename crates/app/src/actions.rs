@@ -11,10 +11,19 @@ gpui_kit::actions!(
         PreviousTab,
         ToggleAppearance,
         Quit,
+        Refresh,
+        SelectPrevious,
+        SelectNext,
+        SelectFirst,
+        SelectLast,
+        JumpToHead,
+        CopySha,
     ]
 );
 
 pub const WORKSPACE_CONTEXT: &str = "Workspace";
+pub const REPO_CONTEXT: &str = "Repository";
+pub const GRAPH_CONTEXT: &str = "Graph";
 
 /// A key binding using the platform's primary modifier: `cmd` on macOS,
 /// `ctrl` elsewhere. Key strings must be `'static`, hence a macro.
@@ -38,6 +47,16 @@ pub fn init(cx: &mut App) {
         KeyBinding::new("ctrl-tab", NextTab, context),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, context),
         KeyBinding::new(secondary!(mac, "q"), Quit, None),
+        KeyBinding::new(secondary!(mac, "r"), Refresh, Some(REPO_CONTEXT)),
+        KeyBinding::new("f5", Refresh, Some(REPO_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "shift-h"), JumpToHead, Some(REPO_CONTEXT)),
+        KeyBinding::new("up", SelectPrevious, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("k", SelectPrevious, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("down", SelectNext, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("j", SelectNext, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("home", SelectFirst, Some(GRAPH_CONTEXT)),
+        KeyBinding::new("end", SelectLast, Some(GRAPH_CONTEXT)),
+        KeyBinding::new(secondary!(mac, "c"), CopySha, Some(GRAPH_CONTEXT)),
     ]);
     cx.on_action(|_: &Quit, cx| cx.quit());
 
@@ -47,6 +66,11 @@ pub fn init(cx: &mut App) {
             MenuItem::action("リポジトリを開く…", OpenRepository),
             MenuItem::separator(),
             MenuItem::action("タブを閉じる", CloseTab),
+        ]),
+        Menu::new("リポジトリ").items([
+            MenuItem::action("再読み込み", Refresh),
+            MenuItem::action("HEAD へ移動", JumpToHead),
+            MenuItem::action("コミット SHA をコピー", CopySha),
         ]),
         Menu::new("表示").items([
             MenuItem::action("ライト / ダーク切替", ToggleAppearance),

@@ -2,6 +2,9 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+mod format;
+mod graph;
+mod repo_state;
 mod repo_view;
 mod settings;
 mod workspace;
