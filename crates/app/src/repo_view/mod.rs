@@ -3,6 +3,7 @@
 mod details;
 mod diff_pane;
 mod graph_table;
+mod ops;
 mod sidebar;
 mod wip_panel;
 mod worktree;
@@ -18,7 +19,7 @@ use gpui_kit::{
     AnyElement, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable as _, Hsla,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, ScrollStrategy,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    UniformListScrollHandle, Window,
+    UniformListScrollHandle, WeakEntity, Window,
     component::{
         ActiveTheme as _, Disableable as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -187,6 +188,9 @@ impl RepoView {
                             Notification::error(message.clone()).title(title.clone()),
                             cx,
                         );
+                    }
+                    RepoEvent::OperationSucceeded { message } => {
+                        window.push_notification(Notification::success(message.clone()), cx);
                     }
                 },
             ),
@@ -440,6 +444,12 @@ impl RepoView {
         cx.notify();
     }
 
+    fn ensure_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if window.focused(cx).is_none() {
+            self.graph_focus.focus(window, cx);
+        }
+    }
+
     fn close_diff(&mut self, cx: &mut Context<Self>) {
         if self.diff_path.take().is_some() {
             self.diff.update(cx, |state, cx| state.set_files([], cx));
@@ -579,6 +589,7 @@ impl Render for RepoView {
             self.render_details(snapshot.clone(), cx)
         };
         let status = self.render_status_bar(snapshot.as_ref(), cx);
+        let toolbar = self.render_toolbar(cx);
         v_flex()
             .size_full()
             .key_context(REPO_CONTEXT)
@@ -622,6 +633,31 @@ impl Render for RepoView {
             .on_action(cx.listener(|this, _: &UnstageSelection, window, cx| {
                 this.apply_selection(LineAction::Unstage, false, window, cx)
             }))
+            .on_action(cx.listener(|this, _: &Fetch, _, cx| this.fetch(cx)))
+            .on_action(cx.listener(|this, _: &Pull, window, cx| {
+                this.pull(miru_git::PullMode::FastForwardOnly, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Push, window, cx| this.push(false, window, cx)))
+            .on_action(
+                cx.listener(|this, _: &NewBranch, window, cx| this.new_branch_at_head(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &StashChanges, window, cx| this.stash_changes(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &PopStash, window, cx| this.pop_latest_stash(window, cx)),
+            )
+            // Keep shortcuts working after a click that focuses nothing
+            // (a right-click, a closed dialog).
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| this.ensure_focus(window, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _, window, cx| this.ensure_focus(window, cx)),
+            )
+            .child(toolbar)
             .child(
                 div().flex_1().min_h_0().child(
                     h_resizable("repo-panes")

@@ -1,4 +1,6 @@
 #![allow(unused_imports)]
+use gpui_kit::component::menu::ContextMenuExt as _;
+
 use super::*;
 
 impl RepoView {
@@ -143,9 +145,25 @@ impl RepoView {
                                                 .text_color(theme.success),
                                         )
                                     })
-                                    .on_click(move |_, _, cx| {
-                                        let _ =
-                                            view.update(cx, |this, cx| this.select_id(&target, cx));
+                                    .on_click({
+                                        let view = view.clone();
+                                        let info = info.clone();
+                                        move |event, _, cx| {
+                                            let info = info.clone();
+                                            let _ = view.update(cx, |this, cx| {
+                                                if event.click_count() >= 2 {
+                                                    this.checkout_ref(info, cx);
+                                                } else {
+                                                    this.select_id(&target, cx);
+                                                }
+                                            });
+                                        }
+                                    })
+                                    .context_menu({
+                                        let info = info.clone();
+                                        move |menu, _, _| {
+                                            RepoView::ref_menu(view.clone(), info.clone(), menu)
+                                        }
                                     })
                                     .into_any_element()
                             }
@@ -161,6 +179,12 @@ impl RepoView {
                                             .truncate()
                                             .child(stash.message.clone()),
                                     )
+                                    .context_menu({
+                                        let index = stash.index;
+                                        move |menu, _, _| {
+                                            RepoView::stash_menu(view.clone(), index, menu)
+                                        }
+                                    })
                                     .into_any_element()
                             }
                         }

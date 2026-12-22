@@ -5,9 +5,11 @@
 //! it does in a terminal. Output is requested in machine-readable formats
 //! (`-z`, porcelain) and parsed here; the UI never parses Git output itself.
 
+mod branch;
 mod log;
 mod patch;
 mod refs;
+mod remote;
 mod repo;
 mod show;
 mod status;
@@ -16,6 +18,7 @@ mod worktree;
 pub use log::{Commit, History, Oid};
 pub use patch::{ApplyDirection, FilePatch, Hunk, LineKind, PatchLine, Side};
 pub use refs::{Head, RefInfo, RefKind, Refs, StashInfo};
+pub use remote::{CancelToken, Progress, PullMode, Upstream};
 pub use repo::{Repository, git_executable, git_version};
 pub use show::CommitDetail;
 pub use status::{ChangeKind, FileStatus, WorkingTreeStatus};
@@ -34,6 +37,8 @@ pub enum Error {
     Git(String),
     #[error("unexpected output from git: {0}")]
     Parse(String),
+    #[error("キャンセルされました")]
+    Cancelled,
     #[error("{0}")]
     Io(#[from] std::io::Error),
 }

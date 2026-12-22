@@ -1,4 +1,6 @@
 #![allow(unused_imports)]
+use gpui_kit::component::menu::ContextMenuExt as _;
+
 use super::*;
 
 impl RepoView {
@@ -164,11 +166,20 @@ impl RepoView {
                                     .text_color(theme.muted_foreground)
                                     .child(commit.short_id().to_owned()),
                             )
-                            .on_click(move |_, window, cx| {
-                                let _ = view.update(cx, |this, cx| {
-                                    this.graph_focus.focus(window, cx);
-                                    this.select(ix, cx);
-                                });
+                            .on_click({
+                                let view = view.clone();
+                                move |_, window, cx| {
+                                    let _ = view.update(cx, |this, cx| {
+                                        this.graph_focus.focus(window, cx);
+                                        this.select(ix, cx);
+                                    });
+                                }
+                            })
+                            .context_menu({
+                                let id = commit.id.clone();
+                                move |menu, _, _| {
+                                    RepoView::commit_menu(view.clone(), id.clone(), menu)
+                                }
                             })
                             .into_any_element()
                     })

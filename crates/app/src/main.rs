@@ -2,6 +2,7 @@
 extern crate gpui_kit as gpui;
 
 mod actions;
+mod assets;
 mod format;
 mod graph;
 mod repo_state;
@@ -56,7 +57,7 @@ fn main() {
     }
 
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(assets::AppAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             actions::init(cx);

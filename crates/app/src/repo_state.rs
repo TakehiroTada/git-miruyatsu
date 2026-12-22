@@ -2,12 +2,15 @@
 
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
 use gpui_kit::{AppContext as _, Context, EventEmitter, Task};
-use miru_git::{History, Refs, Repository, WorkingTreeStatus};
+use miru_git::{CancelToken, History, Progress, Refs, Repository, WorkingTreeStatus};
 use miru_graph::GraphRow;
 
 use crate::graph::PALETTE_SIZE;
@@ -46,6 +49,10 @@ impl Snapshot {
                 refs_by_row.entry(row).or_default().push(ix);
             }
         }
+        // The checked-out branch gets the visible label on its row.
+        for indices in refs_by_row.values_mut() {
+            indices.sort_by_key(|&ix| !refs.refs[ix].is_head);
+        }
         let head_row = refs.head.target().and_then(|id| history.get(id));
         Ok(Self {
             history,
@@ -65,7 +72,25 @@ pub enum RepoEvent {
     StatusChanged,
     /// A Git operation failed; the message is git's own.
     OperationFailed { title: String, message: String },
+    /// A long-running operation finished; worth telling the user.
+    OperationSucceeded { message: String },
 }
+
+/// A network operation in flight, shown with a progress bar.
+pub struct RemoteOperation {
+    pub title: String,
+    pub progress: Progress,
+    cancel: CancelToken,
+}
+
+impl RemoteOperation {
+    pub fn cancel(&self) {
+        self.cancel.cancel();
+    }
+}
+
+/// How often the progress of a network operation is repainted.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(100);
 
 /// How often file-system events are collected. Bursts (a build, a checkout)
 /// within one interval cost a single refresh.
@@ -79,6 +104,8 @@ pub struct RepoState {
     pub error: Option<String>,
     /// Operations running or queued.
     pub busy: usize,
+    /// The running fetch / pull / push, if any.
+    pub remote: Option<RemoteOperation>,
     generation: usize,
     status_generation: usize,
     /// Serializes write operations: concurrent git commands would fight over
@@ -100,6 +127,7 @@ impl RepoState {
             loading: false,
             error: None,
             busy: 0,
+            remote: None,
             generation: 0,
             status_generation: 0,
             op_lock: Arc::default(),
@@ -211,6 +239,94 @@ impl RepoState {
                 if reload_history {
                     this.reload(cx);
                 }
+                cx.notify();
+                result.is_ok()
+            })
+            .unwrap_or(false)
+        })
+    }
+
+    /// Runs a network operation (fetch, pull, push) in the background with
+    /// progress reporting and cancellation. One at a time; history and status
+    /// are reloaded afterwards.
+    pub fn run_remote_operation(
+        &mut self,
+        title: impl Into<String>,
+        success: impl Into<String>,
+        operation: impl FnOnce(
+            &Repository,
+            &mut dyn FnMut(Progress),
+            &CancelToken,
+        ) -> miru_git::Result<()>
+        + Send
+        + 'static,
+        cx: &mut Context<Self>,
+    ) -> Task<bool> {
+        let title = title.into();
+        let success = success.into();
+        if let Some(running) = &self.remote {
+            cx.emit(RepoEvent::OperationFailed {
+                title: format!("{title}できません"),
+                message: format!("{}が実行中です", running.title),
+            });
+            return Task::ready(false);
+        }
+        let cancel = CancelToken::new();
+        self.remote = Some(RemoteOperation {
+            title: title.clone(),
+            progress: Progress::default(),
+            cancel: cancel.clone(),
+        });
+        self.busy += 1;
+        cx.notify();
+
+        let repository = self.repository.clone();
+        let lock = self.op_lock.clone();
+        let latest = Arc::new(Mutex::new(None::<Progress>));
+        let done = Arc::new(AtomicBool::new(false));
+        let work = cx.background_spawn({
+            let latest = latest.clone();
+            let done = done.clone();
+            async move {
+                let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+                let mut report = |progress: Progress| {
+                    *latest.lock().unwrap_or_else(|e| e.into_inner()) = Some(progress);
+                };
+                let result = operation(&repository, &mut report, &cancel);
+                done.store(true, Ordering::SeqCst);
+                result
+            }
+        });
+        cx.spawn(async move |this, cx| {
+            while !done.load(Ordering::SeqCst) {
+                cx.background_executor().timer(PROGRESS_INTERVAL).await;
+                let update = latest.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(progress) = update {
+                    let alive = this.update(cx, |this, cx| {
+                        if let Some(remote) = &mut this.remote {
+                            remote.progress = progress;
+                            cx.notify();
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            }
+            let result = work.await;
+            this.update(cx, |this, cx| {
+                this.busy -= 1;
+                this.remote = None;
+                match &result {
+                    Ok(()) => cx.emit(RepoEvent::OperationSucceeded { message: success }),
+                    Err(miru_git::Error::Cancelled) => {}
+                    Err(error) => cx.emit(RepoEvent::OperationFailed {
+                        title: format!("{title}に失敗しました"),
+                        message: error.to_string(),
+                    }),
+                }
+                this.reload_status(cx);
+                this.reload(cx);
                 cx.notify();
                 result.is_ok()
             })

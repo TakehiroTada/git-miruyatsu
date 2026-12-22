@@ -138,7 +138,7 @@ impl RepoView {
         });
     }
 
-    fn operation(
+    pub(super) fn operation(
         &mut self,
         title: &str,
         reload_history: bool,
@@ -219,6 +219,7 @@ impl RepoView {
                 .show_cancel(true)
                 .ok_text("破棄")
                 .cancel_text("キャンセル")
+                .on_close(super::ops::refocus(view.clone()))
                 .on_ok(move |_, _, cx| {
                     let path = path.clone();
                     let _ = view.update(cx, |this, cx| {
@@ -323,6 +324,7 @@ impl RepoView {
                     .show_cancel(true)
                     .ok_text("破棄")
                     .cancel_text("キャンセル")
+                    .on_close(super::ops::refocus(view.clone()))
                     .on_ok(move |_, _, cx| {
                         if let Some(run) = run.lock().ok().and_then(|mut r| r.take()) {
                             let _ = view.update(cx, run);
